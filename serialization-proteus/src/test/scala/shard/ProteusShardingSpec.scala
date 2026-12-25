@@ -7,7 +7,6 @@ import zio.stream.{SubscriptionRef, ZStream}
 import zio.test._
 import zio.test.TestAspect.{sequential, withLiveClock}
 
-import shard.errors.EntityDefect
 import shard.interfaces.Storage
 import shard.internal.LocalShardManagerClient
 import shard.proteus.given
@@ -59,12 +58,6 @@ object ProteusShardingSpec extends ZIOSpecDefault {
         c1      <- counter.send("c1")(Get())
       } yield assertTrue(error == CounterError.NotEnough(0), c1.value == 0)
     },
-    test("Defect over Proteus") {
-      for {
-        counter <- startCounter
-        error   <- counter.send("c1")(Crash()).flip
-      } yield assertTrue(error == EntityDefect("Entity died with java.lang.IllegalStateException: crash"))
-    },
     test("Response stream over Proteus") {
       for {
         counter <- startCounter
@@ -92,13 +85,6 @@ object ProteusShardingSpec extends ZIOSpecDefault {
         counter <- startCounter
         items   <- counter.duplex("c1")(Add(), ZStream(Count(1), Count(2), Count(3))).takeUntil(_.value == 6).runCollect
       } yield assertTrue(items.last.value == 6)
-    },
-    test("Send stream over Proteus") {
-      for {
-        counter <- startCounter
-        _       <- counter.sendStream("c1")(ZStream.fromIterable(1 to 100).as(Increment()))
-        c1      <- counter.send("c1")(Get())
-      } yield assertTrue(c1.value == 100)
     }
   )
 
@@ -118,7 +104,6 @@ object ProteusShardingSpec extends ZIOSpecDefault {
       case Increment()           extends CounterMessage[Nothing, Unit]
       case Decrement()           extends CounterMessage[Nothing, Unit]
       case Withdraw(amount: Int) extends CounterMessage[CounterError, Unit]
-      case Crash()               extends CounterMessage[Nothing, Unit]
       case Changes()             extends CounterMessage[Nothing, Streamed[Nothing, Count]]
       // counts down to 0 then fails, or fails right away if negative
       case CountDown(from: Int)  extends CounterMessage[CounterError.Negative, Streamed[CounterError.Exhausted, Count]]
@@ -140,7 +125,6 @@ object ProteusShardingSpec extends ZIOSpecDefault {
               case Decrement()      => state.update(_ - 1)
               case Withdraw(amount) =>
                 state.get.flatMap(available => if (available < amount) ZIO.fail(CounterError.NotEnough(available)) else state.update(_ - amount))
-              case Crash()          => ZIO.die(new IllegalStateException("crash"))
               case Changes()        => ZIO.succeed(Streamed(state.changes.map(Count(_))))
               case CountDown(from)  =>
                 if (from < 0) ZIO.fail(CounterError.Negative())

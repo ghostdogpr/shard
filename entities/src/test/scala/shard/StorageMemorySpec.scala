@@ -20,15 +20,8 @@ object StorageMemorySpec extends ZIOSpecDefault {
           a       <- storage.getAssignments(roleA)
           b       <- storage.getAssignments(roleB)
           other   <- storage.getAssignments(Role("other"))
-        } yield assertTrue(a == Map(1 -> Some(pod)), b == Map(2 -> None), other.isEmpty)
-      },
-      test("Assignment streams only emit the assignments of their role") {
-        for {
-          storage <- ZIO.service[Storage]
-          _       <- storage.saveAssignments(roleA, Map(1 -> Some(pod)))
-          _       <- storage.saveAssignments(roleB, Map(2 -> None))
-          a       <- storage.assignmentsStream(roleA).runHead
-        } yield assertTrue(a.contains(Map(1 -> Some(pod))))
+          emitted <- storage.assignmentsStream(roleA).runHead
+        } yield assertTrue(a == Map(1 -> Some(pod)), b == Map(2 -> None), other.isEmpty, emitted.contains(Map(1 -> Some(pod))))
       }
     ).provideLayer(Storage.memory)
 }

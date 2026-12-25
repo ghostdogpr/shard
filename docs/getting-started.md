@@ -216,7 +216,7 @@ See the [Entities and Messaging](entities.md) section for these, as well as enti
 #### One more thing...
 `Sharding` also exposes 2 methods that can be interesting for some use cases:
 - `registerSingleton` lets you register some background processes that will run in only one pod at any given time. Singletons can't receive messages and they are not stopped in case of inactivity.
-- `registerTopic` lets you broadcast messages to all registered pods (use `Sharding.broadcaster` instead of `Sharding.messenger`).
+- `registerTopic` lets you broadcast messages to all pods of the same role that hold at least one shard (use `Sharding.broadcaster` instead of `Sharding.messenger`). A pod that just registered receives them once it has its first shard.
 
 ### Where to go from there?
 In this simple example, we only had a single pod so there was no real benefit from using sharding.

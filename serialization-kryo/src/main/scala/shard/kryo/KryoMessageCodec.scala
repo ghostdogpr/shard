@@ -7,15 +7,8 @@ import shard.interfaces.MessageCodec
 import shard.interfaces.MessageCodec.Codec
 
 /**
-  * Universal `MessageCodec[Msg]`s backed by Kryo via altoo's `ScalaKryoSerializer`.
-  *
-  * Because Kryo is reflective and uniform across types, one generic codec serves every
-  * message type — there is no per-type derivation.
-  * Users typically import the package-level given via `import shard.kryo.given`
-  * and define their `EntityType` / `TopicType` without further ceremony.
-  *
-  * To use a custom Kryo configuration, shadow the default `given` with
-  * `given [Msg[_, _]]: MessageCodec[Msg] = KryoMessageCodec.fromConfig[Msg](myConfig)`.
+  * A `MessageCodec` backed by Kryo, the same for every message type.
+  * Import `shard.kryo.given` to use it with the default configuration.
   */
 object KryoMessageCodec {
 

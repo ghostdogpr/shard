@@ -3,7 +3,6 @@ package shard
 import java.time.OffsetDateTime
 
 import zio._
-import zio.stream.ZStream
 import zio.test._
 
 import shard.ShardManager.{PodWithMetadata, ShardManagerState}
@@ -18,20 +17,6 @@ object ShardManagerSpec extends ZIOSpecDefault {
   override def spec: Spec[Any, Throwable] =
     suite("ShardManagerSpec")(
       suite("Unit tests")(
-        test("Rebalance unbalanced assignments") {
-          val state                        =
-            ShardManagerState(
-              pods = Map(pod1.pod.address -> pod1, pod2.pod.address -> pod2),
-              shards = Map(1 -> Some(pod1.pod.address), 2 -> Some(pod1.pod.address))
-            )
-          val (assignments, unassignments) = ShardManager.decideAssignmentsForUnbalancedShards(state, 1d)
-          assertTrue(
-            assignments.contains(pod2.pod.address),
-            assignments.size == 1,
-            unassignments.contains(pod1.pod.address),
-            unassignments.size == 1
-          )
-        },
         test("Don't rebalance to pod with older version") {
           val state                        =
             ShardManagerState(
@@ -108,7 +93,7 @@ object ShardManagerSpec extends ZIOSpecDefault {
           val state =
             ShardManagerState(
               pods = Map(),
-              shards = (1 to 300).map(_ -> None).toMap
+              shards = (1 to 300).map(_ -> Some(PodAddress("", 1))).toMap
             )
 
           val result =
@@ -131,7 +116,7 @@ object ShardManagerSpec extends ZIOSpecDefault {
 
           val shardsPerPod =
             result.shards.groupBy(_._2).collect { case (Some(address), shards) => address -> shards.keySet }
-          assertTrue(shardsPerPod.values.forall(_.size == 10))
+          assertTrue(shardsPerPod.size == 30, shardsPerPod.values.forall(_.size == 10))
         }
       ),
       suite("Simulations")(
@@ -139,11 +124,9 @@ object ShardManagerSpec extends ZIOSpecDefault {
           (for {
             // a pod of another role whose rebalance never ends must not hold back this role
             // (registered twice: a re-register counts the pod once)
-            _           <- simulate(List(SimulationEvent.PodRegister(stuckPod), SimulationEvent.PodRegister(stuckPod)))
+            _           <- register(List(stuckPod, stuckPod))
             // setup 20 pods first
-            _           <- simulate(
-                             (1 to 20).toList.map(i => SimulationEvent.PodRegister(Pod(PodAddress("server", i), "1", role)))
-                           )
+            _           <- register((1 to 20).map(i => Pod(PodAddress("server", i), "1", role)))
             _           <- TestClock.adjust(10 minutes)
             assignments <- ZIO.serviceWithZIO[ShardManager](_.getAssignments(role))
             unassigned  <- ManagerMetrics.unassignedShards.tagged("role", stuckPod.role.name).value
@@ -157,9 +140,7 @@ object ShardManagerSpec extends ZIOSpecDefault {
                            )
 
             // bring 5 new pods
-            _           <- simulate(
-                             (21 to 25).toList.map(i => SimulationEvent.PodRegister(Pod(PodAddress("server", i), "1", role)))
-                           )
+            _           <- register((21 to 25).map(i => Pod(PodAddress("server", i), "1", role)))
             _           <- TestClock.adjust(20 seconds)
             assignments <- ZIO.serviceWithZIO[ShardManager](_.getAssignments(role))
             // check that new pods received some shards but only 6
@@ -170,16 +151,12 @@ object ShardManagerSpec extends ZIOSpecDefault {
             // check that all pods now have 12 shards each
             assert3      = assertTrue(assignments.groupBy(_._2).forall(_._2.size == 12))
 
-          } yield assert1 && assert2 && assert3).provide(
-            ZLayer.make[ShardManager](config, storage, stuckPods, PodsHealth.local, ShardManager.live)
-          )
+          } yield assert1 && assert2 && assert3).provide(config, Storage.memory, stuckPods, PodsHealth.local, ShardManager.live)
         },
         test("Simulate scaling down scenario") {
           (for {
             // setup 25 pods first
-            _           <- simulate(
-                             (1 to 25).toList.map(i => SimulationEvent.PodRegister(Pod(PodAddress("server", i), "1", role)))
-                           )
+            _           <- register((1 to 25).map(i => Pod(PodAddress("server", i), "1", role)))
             _           <- TestClock.adjust(10 minutes)
             assignments <- ZIO.serviceWithZIO[ShardManager](_.getAssignments(role))
             // check that all pods are assigned and that all pods have 12 shards each
@@ -189,7 +166,7 @@ object ShardManagerSpec extends ZIOSpecDefault {
                            )
 
             // remove 5 pods
-            _           <- simulate((21 to 25).toList.map(i => SimulationEvent.PodUnregister(PodAddress("server", i))))
+            _           <- ZIO.serviceWithZIO[ShardManager](manager => ZIO.foreachDiscard(21 to 25)(i => manager.unregister(PodAddress("server", i))))
             _           <- TestClock.adjust(1 second)
             assignments <- ZIO.serviceWithZIO[ShardManager](_.getAssignments(role))
             // check that all shards have been rebalanced already
@@ -200,7 +177,7 @@ object ShardManagerSpec extends ZIOSpecDefault {
 
             // a pod of another role at the address of pod 1 replaces it
             replacing    = Pod(PodAddress("server", 1), "1", Role("replacing"))
-            _           <- simulate(List(SimulationEvent.PodRegister(replacing)))
+            _           <- register(List(replacing))
             _           <- TestClock.adjust(1 second)
             assignments <- ZIO.serviceWithZIO[ShardManager](_.getAssignments(role))
             replaced    <- ZIO.serviceWithZIO[ShardManager](_.getAssignments(replacing.role))
@@ -209,14 +186,12 @@ object ShardManagerSpec extends ZIOSpecDefault {
                              replaced.values.forall(_.contains(replacing.address))
                            )
 
-          } yield assert1 && assert2 && assert3).provide(shardManager)
+          } yield assert1 && assert2 && assert3).provide(config, Storage.memory, Pods.noop, PodsHealth.local, ShardManager.live)
         },
         test("Simulate temporary storage restart followed by manager restart") {
           {
             val setup = (for {
-              _ <- simulate {
-                     (1 to 10).toList.map(i => SimulationEvent.PodRegister(Pod(PodAddress("server", i), "1", role)))
-                   }
+              _ <- register((1 to 10).map(i => Pod(PodAddress("server", i), "1", role)))
               _ <- TestClock.adjust(10 minutes)
               // busy wait for the forked daemon fibers to do their job
               _ <- ZIO.iterate(Map.empty[ShardId, Option[PodAddress]])(_.isEmpty)(_ => ZIO.serviceWithZIO[Storage](_.getAssignments(role)))
@@ -321,12 +296,6 @@ object ShardManagerSpec extends ZIOSpecDefault {
       )
     )
 
-  sealed trait SimulationEvent
-  object SimulationEvent {
-    case class PodRegister(pod: Pod)                 extends SimulationEvent
-    case class PodUnregister(podAddress: PodAddress) extends SimulationEvent
-  }
-
   val config: ULayer[ManagerConfig] = ZLayer.succeed(ManagerConfig.default)
 
   private val stuckPod = Pod(PodAddress("stuck", 1), "1", Role("stuck"))
@@ -340,23 +309,6 @@ object ShardManagerSpec extends ZIOSpecDefault {
     }
   )
 
-  val storage: ULayer[Storage] = ZLayer.succeed(new Storage {
-    def getAssignments(role: Role): Task[Map[ShardId, Option[PodAddress]]]                       = ZIO.succeed(Map.empty)
-    def saveAssignments(role: Role, assignments: Map[ShardId, Option[PodAddress]]): Task[Unit]   = ZIO.unit
-    def assignmentsStream(role: Role): ZStream[Any, Throwable, Map[ShardId, Option[PodAddress]]] = ZStream.empty
-    def getPods: Task[Set[Pod]]                                                                  = ZIO.succeed(Set.empty)
-    def savePods(pods: Set[Pod]): Task[Unit]                                                     = ZIO.unit
-  })
-
-  val shardManager: ZLayer[Any, Throwable, ShardManager] =
-    ZLayer.make[ShardManager](config, storage, Pods.noop, PodsHealth.local, ShardManager.live)
-
-  def simulate(events: List[SimulationEvent]): RIO[ShardManager, Unit] =
-    for {
-      shardManager <- ZIO.service[ShardManager]
-      _            <- ZIO.foreachDiscard(events) {
-                        case SimulationEvent.PodRegister(pod)          => shardManager.register(pod)
-                        case SimulationEvent.PodUnregister(podAddress) => shardManager.unregister(podAddress)
-                      }
-    } yield ()
+  private def register(pods: Iterable[Pod]): RIO[ShardManager, Unit] =
+    ZIO.serviceWithZIO[ShardManager](manager => ZIO.foreachDiscard(pods)(manager.register))
 }

@@ -26,5 +26,10 @@ class SendBenchmark {
 
   @Benchmark
   def send(): Unit =
-    Unsafe.unsafe(implicit unsafe => Runtime.default.unsafe.run(Client.send(100, 8)): Unit)
+    Unsafe.unsafe(implicit unsafe => Runtime.default.unsafe.run(Client.send(100, 8)).getOrThrow())
+
+  // 8 parallel server-streams, each receiving 100 messages → 800 messages per op
+  @Benchmark
+  def serverStream(): Unit =
+    Unsafe.unsafe(implicit unsafe => Runtime.default.unsafe.run(Client.sendStream(8, 100, 8)).getOrThrow())
 }

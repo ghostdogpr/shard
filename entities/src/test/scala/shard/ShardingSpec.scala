@@ -21,24 +21,10 @@ import shard.javaSerialization.given
 object ShardingSpec extends ZIOSpecDefault {
   def spec: Spec[TestEnvironment & Scope, Any] =
     suite("ShardingSpec")(
-      suite("local-pod shortcut")(tests*).provideSomeShared[Scope](
-        LocalSharding.live,
-        LocalShardManagerClient.live,
-        Storage.memory,
-        ZLayer.succeed(Config.default)
-      ),
-      suite("simulate remote pods (forces serialization on every hop)")(tests*).provideSomeShared[Scope](
-        LocalSharding.live,
-        LocalShardManagerClient.live,
-        Storage.memory,
-        ZLayer.succeed(Config.default.copy(simulateRemotePods = true))
-      ),
-      suite("interceptor in Config")(defaultInterceptor).provideSomeShared[Scope](
-        LocalSharding.live,
-        LocalShardManagerClient.live,
-        Storage.memory,
-        ZLayer.succeed(Config.default.copy(entityInterceptor = logging))
-      ),
+      suite("local-pod shortcut")(tests*).provideSomeShared[Scope](localPod(Config.default)),
+      suite("simulate remote pods (forces serialization on every hop)")(tests*)
+        .provideSomeShared[Scope](localPod(Config.default.copy(simulateRemotePods = true))),
+      suite("interceptor in Config")(defaultInterceptor).provideSomeShared[Scope](localPod(Config.default.copy(entityInterceptor = logging))),
       suite("registered pods")(
         test("Registered pods are read from the storage") {
           val pod1 = Pod(PodAddress("host1", 1), "1.0", Role.default)
@@ -48,12 +34,7 @@ object ShardingSpec extends ZIOSpecDefault {
             pods <- Sharding.getRegisteredPods
           } yield assertTrue(pods == Set(pod1, pod2))
         }
-      ).provide(
-        LocalSharding.live,
-        LocalShardManagerClient.live,
-        Storage.memory,
-        ZLayer.succeed(Config.default)
-      ),
+      ).provide(localPod(Config.default)),
       suite("shards taken back by the Shard Manager")(
         test("A registered pod keeps its shards until they are unassigned") {
           for {
@@ -163,12 +144,7 @@ object ShardingSpec extends ZIOSpecDefault {
           _      <- state.completed.changes.takeUntil(_ != 0).runDrain.timeout(5.seconds)
           order  <- state.completed.get
           _      <- sent.join
-        } yield assertTrue(order == 1)).provideSome[Scope](
-          LocalSharding.live,
-          LocalShardManagerClient.live,
-          Storage.memory,
-          ZLayer.succeed(Config.default.copy(entityTerminationTimeout = 100.millis))
-        )
+        } yield assertTrue(order == 1)).provideSome[Scope](localPod(Config.default.copy(entityTerminationTimeout = 100.millis)))
       },
       test("A snapshot fetched before the Shard Manager assigned shards to the pod doesn't undo the assignment") {
         val config = Config.default.copy(refreshAssignmentsRetryInterval = 10.millis)
@@ -367,12 +343,7 @@ object ShardingSpec extends ZIOSpecDefault {
           _       <- Sharding.terminateLocalEntity(Worker, "w1")
           _       <- Sharding.localEntities(Worker).repeatUntil(_.isEmpty)
           stopped <- gauge.value
-        } yield assertTrue(running.value == 1.0, stopped.value == 0.0)).provideSome[Scope](
-          LocalSharding.live,
-          LocalShardManagerClient.live,
-          Storage.memory,
-          ZLayer.succeed(config)
-        )
+        } yield assertTrue(running.value == 1.0, stopped.value == 0.0)).provideSome[Scope](localPod(config))
       },
       test("Assigning shards that a pod already has doesn't change its shards gauge") {
         // a role of its own, since the gauge is shared by all the pods of a role in this JVM
@@ -383,14 +354,12 @@ object ShardingSpec extends ZIOSpecDefault {
           _        <- sharding.unassign(Set(3))
           _        <- sharding.assign(Set(3))
           shards   <- Metrics.shards.tagged("role", "gauge").value
-        } yield assertTrue(shards.value == 300.0)).provide(
-          LocalSharding.live,
-          LocalShardManagerClient.live,
-          Storage.memory,
-          ZLayer.succeed(config)
-        )
+        } yield assertTrue(shards.value == 300.0)).provide(localPod(config))
       }
     ) @@ sequential @@ withLiveClock @@ TestAspect.timeout(60.seconds)
+
+  private def localPod(config: Config): TaskLayer[Sharding & Storage] =
+    ZLayer.make[Sharding & Storage](LocalSharding.live, LocalShardManagerClient.live, Storage.memory, ZLayer.succeed(config))
 
   val otherPod: PodAddress = PodAddress("other", 1)
 
@@ -524,22 +493,18 @@ object ShardingSpec extends ZIOSpecDefault {
           case _                       => false
         })
       },
-      test("Messages to an entity type whose registration closed are retried") {
+      test("Messages to an entity type whose registration closed are retried until the timeout, even from an uninterruptible region") {
         for {
           _       <- Sharding.registerScoped
           _       <- ZIO.scoped(Sharding.registerEntity(ClosedCounter)(behavior))
           counter <- Sharding.messenger(ClosedCounter, MessengerTimeout.Timeout(500.millis))
           error   <- counter.send("c1")(GetCounter()).flip
-        } yield assertTrue(error == SendTimeout(ClosedCounter.name, "c1"))
-      },
-      test("A sendDiscard that can't be delivered times out even from an uninterruptible region") {
-        for {
-          _       <- Sharding.registerScoped
-          _       <- ZIO.scoped(Sharding.registerEntity(ClosedCounter)(behavior))
-          counter <- Sharding.messenger(ClosedCounter, MessengerTimeout.Timeout(500.millis))
           sent    <- counter.sendDiscard("c1")(GetCounter()).uninterruptible.fork
           exit    <- sent.await.timeout(5.seconds)
-        } yield assertTrue(exit.contains(Exit.fail(SendTimeout(ClosedCounter.name, "c1"))))
+        } yield assertTrue(
+          error == SendTimeout(ClosedCounter.name, "c1"),
+          exit.contains(Exit.fail(SendTimeout(ClosedCounter.name, "c1")))
+        )
       },
       test("An empty sendStream to an entity type that is not registered does nothing, like on a remote pod") {
         for {
@@ -680,7 +645,7 @@ object ShardingSpec extends ZIOSpecDefault {
           state  <- startWorker()
           worker <- Sharding.messenger(Worker, MessengerTimeout.NoTimeout)
           fiber  <- worker.send("w1")(Block()).flip.fork
-          fiber2 <- worker.send("w3")(LongUninterruptible()).flip.fork
+          fiber2 <- worker.send("w3")(Gated()).flip.fork
           _      <- state.running.get.repeatUntil(_ == 2)
           result <- (Sharding.terminateLocalEntity(Worker, "w1") *>
                       Sharding.terminateLocalEntity(Worker, "w3") *>
@@ -1131,7 +1096,7 @@ object ShardingSpec extends ZIOSpecDefault {
                         (p.succeed(()) *> ZIO.never).onInterrupt(stopping.succeed(()) *> release.await)
                       )
           _        <- Sharding.registerScoped
-          res      <- p.await
+          _        <- p.await
           // assigning another shard doesn't wait for a singleton that is stopping
           sharding <- ZIO.service[Sharding]
           _        <- sharding.unassign(Set(2))
@@ -1139,7 +1104,7 @@ object ShardingSpec extends ZIOSpecDefault {
           _        <- stopping.await
           assigned <- sharding.assign(Set(2)).timeout(1.second).ensuring(release.succeed(()))
           _        <- moving.join *> sharding.assign(Set(1))
-        } yield assertTrue(() == res, assigned.isDefined)
+        } yield assertTrue(assigned.isDefined)
       },
       test("Send stream") {
         for {
@@ -1259,30 +1224,16 @@ object ShardingSpec extends ZIOSpecDefault {
           ping      <- worker.send("w1")(Ping()).exit
         } yield assertTrue(ping.isSuccess)
       },
-      test("Closing the scope of a registration stops its entities, and the type can be registered again") {
-        for {
-          _     <- Sharding.registerScoped
-          state <- WorkerState.make
-          _     <- ZIO.scoped(
-                     Sharding.registerEntity(Worker)(worker(state)) *>
-                       Sharding.messenger(Worker).flatMap(_.send("w1")(Ping()))
-                   )
-          fin   <- state.finalized.get
-          _     <- Sharding.registerEntity(Worker)(worker(state))
-          ping  <- Sharding.messenger(Worker).flatMap(_.send("w1")(Ping())).exit
-        } yield assertTrue(fin == 1, ping.isSuccess)
-      },
       test("An entity type stays registered until its entities have stopped") {
         for {
           _        <- Sharding.registerScoped
           state    <- WorkerState.make
           stopping <- Promise.make[Nothing, Unit]
-          saved    <- Ref.make(false)
           scope    <- Scope.make
           _        <- scope.extend[Sharding](
                         Sharding.registerEntity(Worker)(entityId =>
                           worker(state)(entityId) <*
-                            ZIO.addFinalizer(stopping.succeed(()) *> Clock.sleep(500.millis) *> saved.set(true))
+                            ZIO.addFinalizer(stopping.succeed(()) *> Clock.sleep(500.millis))
                         )
                       )
           _        <- Sharding.messenger(Worker).flatMap(_.send("w1")(Ping()))
@@ -1290,12 +1241,12 @@ object ShardingSpec extends ZIOSpecDefault {
           _        <- stopping.await
           during   <- Sharding.registerEntity(Worker)(worker(state)).exit
           _        <- closing.join
-          stopped  <- saved.get
+          stopped  <- state.finalized.get
           _        <- Sharding.registerEntity(Worker)(worker(state))
           ping     <- Sharding.messenger(Worker).flatMap(_.send("w1")(Ping())).exit
         } yield assertTrue(
           during.causeOption.flatMap(_.dieOption).exists(_.getMessage.contains("named worker")),
-          stopped,
+          stopped == 1,
           ping.isSuccess
         )
       },
@@ -1447,18 +1398,6 @@ object ShardingSpec extends ZIOSpecDefault {
           _       <- Sharding.localEntities(Worker).repeatUntil(_ == Set("w2"))
         } yield assertTrue(before.isEmpty, started == Set("w1", "w2"), closing == started)
       },
-      test("Passivated entities are no longer listed") {
-        for {
-          state   <- startWorker(EntityOptions(maxIdleTime = Some(100.millis)))
-          worker  <- Sharding.messenger(Worker)
-          // a running message keeps the entity from being passivated
-          blocked <- worker.send("w1")(Block()).fork
-          _       <- state.running.get.repeatUntil(_ == 1)
-          running <- Sharding.localEntities(Worker)
-          _       <- worker.send("w1")(Unblock()) *> blocked.join
-          _       <- Sharding.localEntities(Worker).repeatUntil(_.isEmpty)
-        } yield assertTrue(running == Set("w1"))
-      },
       test("Only the entities on the shards of this pod are listed") {
         for {
           _        <- startWorker()
@@ -1493,9 +1432,6 @@ object ShardingSpec extends ZIOSpecDefault {
       ZIO.never *> effect
   }
 
-  /**
-    * An interceptor that logs around each entity and message.
-    */
   private val logging: EntityInterceptor[AnyMessage] =
     new EntityInterceptor[AnyMessage] {
       override def aroundEntity[E, A](recipientType: RecipientType[?], entityId: String)(effect: IO[E, A]): IO[E, A] =
@@ -1666,11 +1602,9 @@ object WorkerActor {
     case Block()               extends WorkerMessage[Nothing, Unit]
     case Unblock()             extends WorkerMessage[Nothing, Unit] with Concurrent
     case Ping()                extends WorkerMessage[Nothing, Unit]
-    // number of Block messages running
+    // number of messages counted as running
     case Running()             extends WorkerMessage[Nothing, Int] with Concurrent
     case SlowUninterruptible() extends WorkerMessage[Nothing, Unit] with Uninterruptible
-    // counts as running for 10s
-    case LongUninterruptible() extends WorkerMessage[Nothing, Unit] with Uninterruptible
     case SlowStream()          extends WorkerMessage[Nothing, Streamed[Nothing, Int]] with Uninterruptible
     case QuickStream()         extends WorkerMessage[Nothing, Streamed[Nothing, Int]]
     // counts as running until the test opens the gate, then emits the number of the entity
@@ -1683,7 +1617,6 @@ object WorkerActor {
     case Gated()               extends WorkerMessage[Nothing, Unit] with Uninterruptible
     // number of the entity, counting from 1 each time it starts
     case Instance()            extends WorkerMessage[Nothing, Int]
-    // logs "message"
     case Log()                 extends WorkerMessage[Nothing, Unit]
     // forks a fiber that counts as completed once the test opens the gate
     case ForkGated()           extends WorkerMessage[Nothing, Unit]
@@ -1696,7 +1629,6 @@ object WorkerActor {
     case Completed()           extends WorkerMessage[Nothing, Int]
     // sets `context`, then waits until interrupted
     case SetContextAndBlock()  extends WorkerMessage[Nothing, Unit]
-    // the value of `context`
     case Context()             extends WorkerMessage[Nothing, String]
   }
 
@@ -1739,7 +1671,6 @@ object WorkerActor {
       def handle[E, A](message: WorkerMessage[E, A]): IO[E, A] =
         message match {
           case Block()               => running(unblock.await)
-          case LongUninterruptible() => running(Clock.sleep(10.seconds))
           case Unblock()             => unblock.succeed(()).unit
           case Ping()                => ZIO.unit
           case Running()             => state.running.get

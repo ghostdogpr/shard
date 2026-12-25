@@ -27,7 +27,7 @@ Assignments are stored per `Role`, since each role has its own independent set o
 
 For testing, you can use the `Storage.memory` layer that keeps data in memory.
 
-Shard provides an implementation of `Storage` using Redis (or Valkey) with the [Sage](https://ghostdogpr.github.io/sage/) client, which requires JDK 21 or later. To use it, add the following dependency:
+Shard provides an implementation of `Storage` using Redis (or Valkey) with the [Sage](https://ghostdogpr.github.io/sage/) client. To use it, add the following dependency:
 ```scala
 "com.github.ghostdogpr" %% "shard-storage-sage" % "@VERSION@"
 ```

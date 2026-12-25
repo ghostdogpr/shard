@@ -11,7 +11,7 @@ import zio._
   * @param pingTimeout time to wait for a pod to respond to a ping request
   * @param persistRetryInterval retry interval for persistence of pods and shard assignments
   * @param persistRetryCount max retry count for persistence of pods and shard assignments
-  * @param rebalanceRate max ratio of shards to rebalance at once
+  * @param rebalanceRate max ratio of shards assigned to each pod in a single regular rebalance
   * @param podHealthCheckInterval interval for checking pod health
   * @param shutdownPersistTimeout max time to wait for pods and shard assignments to be persisted on shutdown
   */

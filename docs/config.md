@@ -60,7 +60,7 @@ If you only use the `default` role (or want the same number of shards everywhere
 - `pingTimeout`: time to wait for a pod to respond to a ping request
 - `persistRetryInterval`: retry interval for persistence of pods and shard assignments
 - `persistRetryCount`: max retry count for persistence of pods and shard assignments
-- `rebalanceRate`: max ratio of shards to rebalance in a single iteration
+- `rebalanceRate`: max ratio of shards assigned to each pod in a single regular rebalance
 - `podHealthCheckInterval`: interval for checking pod health
 - `shutdownPersistTimeout`: max time to wait for pods and shard assignments to be persisted on shutdown (10 seconds by default)
 ::: tip Rebalance Rate

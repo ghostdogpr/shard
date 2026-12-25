@@ -1,7 +1,5 @@
 package shard
 
-import java.lang
-
 import com.coralogix.zio.k8s.client._
 import com.coralogix.zio.k8s.client.model.FieldSelector
 import com.coralogix.zio.k8s.client.v1.pods.Pods
@@ -88,42 +86,12 @@ object K8sPodsHealth {
         new K8sException(s"error event with status $status, reason $reason, code $code: $message")
     }
 
-  private def toLogString(requestInfo: K8sRequestInfo) = {
-    val sb = new lang.StringBuilder()
-
-    sb.append(requestInfo.operation)
-
-    sb.append(' ')
-
-    val typ = requestInfo.resourceType
-
-    sb.append(typ.group)
-    sb.append('/')
-    sb.append(typ.version)
-
-    sb.append(' ')
-
-    requestInfo.namespace.foreach { ns =>
-      sb.append(ns)
-      sb.append('/')
-    }
-    sb.append(typ.resourceType)
-    requestInfo.name.foreach { n =>
-      sb.append('/')
-      sb.append(n)
-    }
-
-    requestInfo.labelSelector.foreach { ls =>
-      sb.append(' ')
-      sb.append(ls.asQuery)
-    }
-
-    requestInfo.fieldSelector.foreach { fs =>
-      sb.append(' ')
-      sb.append(fs.asQuery)
-    }
-
-    sb.toString
+  private def toLogString(requestInfo: K8sRequestInfo): String = {
+    val typ  = requestInfo.resourceType
+    val path = requestInfo.namespace.map(_.value).toList ++ List(typ.resourceType) ++ requestInfo.name
+    (List(requestInfo.operation, s"${typ.group}/${typ.version}", path.mkString("/")) ++
+      requestInfo.labelSelector.map(_.asQuery) ++
+      requestInfo.fieldSelector.map(_.asQuery)).mkString(" ")
   }
 
   private def toLogString(status: Status) =

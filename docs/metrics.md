@@ -11,7 +11,7 @@ The shard-level Shard Manager gauges are additionally tagged with `pod_address`.
 - `shard.shards_assigned` (gauge, tagged with `role` and `pod_address`): Number of shards currently assigned to a pod
 - `shard.shards_unassigned` (gauge, tagged with `role`): Number of shards currently not assigned to any pod
 - `shard.rebalances` (counter, tagged with `role`): Number of rebalances that have occurred
-- `shard.pod_health_checked` (counter, tagged with `pod_address`): Number of times the health of a pod has been checked
+- `shard.pod_health_checked` (counter, tagged with `pod_address`): Number of times the health of a pod has been checked because it was reported as unresponsive or failed during a rebalance (the periodic health checks are not counted)
 
 ## Pod Metrics
 - `shard.shards` (gauge, tagged with `role`): Number of shards currently assigned to the pod
