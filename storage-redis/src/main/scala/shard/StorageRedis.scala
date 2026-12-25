@@ -34,10 +34,7 @@ object StorageRedis {
         def getAssignments(role: Role): Task[Map[ShardId, Option[PodAddress]]] =
           stringClient
             .hGetAll(config.assignmentsKey(role))
-            .map(_.flatMap { case (k, v) =>
-              val pod = if (v.isEmpty) None else PodAddress(v)
-              k.toIntOption.map(_ -> pod)
-            })
+            .map(_.flatMap { case (k, v) => k.toIntOption.map(_ -> PodAddress(v)) })
 
         def saveAssignments(role: Role, assignments: Map[ShardId, Option[PodAddress]]): Task[Unit] = {
           val key = config.assignmentsKey(role)

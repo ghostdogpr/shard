@@ -27,10 +27,7 @@ object StorageRedis {
           val assignmentsMap = redisClient.getMap[String, String](config.assignmentsKey(role), StringCodec.INSTANCE)
           ZIO
             .fromCompletionStage(assignmentsMap.readAllMapAsync())
-            .map(_.asScala.toMap.flatMap { case (k, v) =>
-              val pod = if (v.isEmpty) None else PodAddress(v)
-              k.toIntOption.map(_ -> pod)
-            })
+            .map(_.asScala.toMap.flatMap { case (k, v) => k.toIntOption.map(_ -> PodAddress(v)) })
         }
 
         def saveAssignments(role: Role, assignments: Map[ShardId, Option[PodAddress]]): Task[Unit] = {

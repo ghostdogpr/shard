@@ -36,6 +36,6 @@ object PodsHealth {
     */
   val local: ZLayer[Pods, Nothing, PodsHealth] =
     ZLayer {
-      ZIO.serviceWith[Pods](podApi => (pod: Pod) => podApi.ping(pod.address).option.map(_.isDefined))
+      ZIO.serviceWith[Pods](podApi => (pod: Pod) => podApi.ping(pod.address).isSuccess)
     }
 }

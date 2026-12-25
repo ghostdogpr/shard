@@ -142,7 +142,6 @@ class ShardManager private (
   private def rebalanceWithPermit(role: Role, rebalanceImmediately: Boolean): UIO[Unit] =
     for {
       state                       <- stateRef.get.map(_.getOrElse(role, ShardManagerState(config.numberOfShards(role))))
-      // find which shards to assign and unassign
       (assignments, unassignments) = if (rebalanceImmediately || state.unassignedShards.nonEmpty)
                                        decideAssignmentsForUnassignedShards(state)
                                      else decideAssignmentsForUnbalancedShards(state, config.rebalanceRate)
@@ -159,18 +158,7 @@ class ShardManager private (
                                            .fold(_ => Set(podAddress), _ => Set.empty[PodAddress])
                                        )
                                        .map(_.flatten)
-      shardsToRemove               = assignments
-                                       .collect {
-                                         case (podAddress, shards) if failedPingedPods.contains(podAddress) => shards
-                                       }
-                                       .toSet
-                                       .flatten ++
-                                       unassignments
-                                         .collect {
-                                           case (podAddress, shards) if failedPingedPods.contains(podAddress) => shards
-                                         }
-                                         .toSet
-                                         .flatten
+      shardsToRemove               = failedPingedPods.flatMap(pod => assignments.getOrElse(pod, Set.empty) ++ unassignments.getOrElse(pod, Set.empty))
       readyAssignments             = assignments.view.mapValues(_ diff shardsToRemove).filterNot(_._2.isEmpty).toMap
       readyUnassignments           = unassignments.view.mapValues(_ diff shardsToRemove).filterNot(_._2.isEmpty).toMap
       // do the unassignments first
@@ -191,15 +179,13 @@ class ShardManager private (
       _                           <- (Clock.sleep(config.rebalanceRetryInterval) *> rebalance(role, rebalanceImmediately))
                                        .background(scope)
                                        .when(failedPods.nonEmpty && rebalanceImmediately)
-      // persist state changes to Redis
       _                           <- persistAssignments(role).when(areChanges)
     } yield ()
 
-  private def withRetry[A](zio: Task[A]): UIO[Unit] =
+  private def withRetry(zio: Task[Unit]): UIO[Unit] =
     zio
       .retry[Any, Any](Schedule.spaced(config.persistRetryInterval) && Schedule.recurs(config.persistRetryCount))
       .orDie
-      .unit
 
   private def persistAssignments(role: Role): UIO[Unit] =
     assignmentsLocks(role).flatMap(
@@ -457,14 +443,8 @@ object ShardManager {
           .minByOption(_._2.size) match {
           case Some((podAddress, shards)) =>
             val oldPodAddress = state.shards.get(shard).flatten
-            // if old pod is same as new pod, don't change anything
-            if (oldPodAddress.contains(podAddress)) (shardsPerPod, assignments)
             // if the new pod has more, as much, or only 1 less shard than the old pod, don't change anything
-            else if (
-              shardsPerPod.get(podAddress).fold(0)(_.size) + 1 >= oldPodAddress.fold(Int.MaxValue)(
-                shardsPerPod.getOrElse(_, Nil).size
-              )
-            ) (shardsPerPod, assignments)
+            if (shards.size + 1 >= oldPodAddress.fold(Int.MaxValue)(shardsPerPod.getOrElse(_, Nil).size)) (shardsPerPod, assignments)
             // otherwise, create a new assignment
             else {
               val unassigned =

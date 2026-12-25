@@ -522,11 +522,7 @@ class Sharding private (
     sendTimeout: MessengerTimeout = MessengerTimeout.InheritConfigTimeout
   ): Messenger[Msg] =
     new Messenger[Msg] {
-      private val timeout = sendTimeout match {
-        case MessengerTimeout.NoTimeout            => None
-        case MessengerTimeout.InheritConfigTimeout => Some(config.sendTimeout)
-        case MessengerTimeout.Timeout(duration)    => Some(duration)
-      }
+      private val timeout = resolveTimeout(sendTimeout)
 
       def send[E, A](entityId: String)(message: Msg[E, A])(using Unary[A]): IO[E | ClusterError, A] = {
         val sent = withTimeout(timeout, entityType, entityId)(
@@ -581,11 +577,7 @@ class Sharding private (
     sendTimeout: MessengerTimeout = MessengerTimeout.InheritConfigTimeout
   ): Broadcaster[Msg] =
     new Broadcaster[Msg] {
-      private val timeout = sendTimeout match {
-        case MessengerTimeout.NoTimeout            => None
-        case MessengerTimeout.InheritConfigTimeout => Some(config.sendTimeout)
-        case MessengerTimeout.Timeout(duration)    => Some(duration)
-      }
+      private val timeout = resolveTimeout(sendTimeout)
 
       def broadcastDiscard[E, A](topic: String)(message: Msg[E, A])(using Unary[A]): UIO[Unit] =
         sendToAllPods(topic, message, expectsReply = false).unit
@@ -616,6 +608,13 @@ class Sharding private (
             }
             .map(_.toMap)
         )
+    }
+
+  private def resolveTimeout(sendTimeout: MessengerTimeout): Option[Duration] =
+    sendTimeout match {
+      case MessengerTimeout.NoTimeout            => None
+      case MessengerTimeout.InheritConfigTimeout => Some(config.sendTimeout)
+      case MessengerTimeout.Timeout(duration)    => Some(duration)
     }
 
   private def withTimeout[A](timeout: Option[Duration], recipientType: RecipientType[?], entityId: String)(
