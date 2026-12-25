@@ -207,13 +207,6 @@ lazy val examples = project
   .settings(name := "examples")
   .settings(publish / skip := true)
   .settings(commonSettings)
-  .settings(
-    libraryDependencies ++=
-      Seq(
-        "dev.zio" %% "zio"         % zioVersion,
-        "dev.zio" %% "zio-streams" % zioVersion
-      )
-  )
   .dependsOn(manager, storageSage, grpcProtocol, serializationKryo)
 
 lazy val benchmarks = project
@@ -251,7 +244,6 @@ lazy val commonSettings = Def.settings(
     "-Wvalue-discard",
     "-Werror",
     "-language:postfixOps",
-    "-explain-types",
-    "-Xkind-projector"
+    "-explain-types"
   )
 )

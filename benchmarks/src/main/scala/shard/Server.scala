@@ -7,7 +7,7 @@ import scala.annotation.unused
 import zio.{Config => _, _}
 import zio.stream.ZStream
 
-import shard.interfaces.{ShardManagerClient, Storage}
+import shard.interfaces.Storage
 import shard.kryo.given
 
 object Server {
@@ -27,44 +27,23 @@ object Server {
         }
     })
 
-  private val shardManagerClient: ZLayer[Config, Nothing, ShardManagerClient] =
-    ZLayer {
-      for {
-        config <- ZIO.service[Config]
-        pod     = PodAddress("localhost", config.shardingPort)
-        shards  = (1 to config.numberOfShards).map(_ -> Some(pod)).toMap
-      } yield new ShardManagerClient {
-        def register(podAddress: PodAddress, role: Role): Task[Unit]           = ZIO.unit
-        def unregister(podAddress: PodAddress): Task[Unit]                     = ZIO.unit
-        def notifyUnhealthyPod(podAddress: PodAddress): Task[Unit]             = ZIO.unit
-        def getAssignments(role: Role): Task[Map[ShardId, Option[PodAddress]]] = ZIO.succeed(shards)
-      }
-    }
-
-  private val memory: ULayer[Storage] =
-    ZLayer {
-      for {
-        assignmentsRef <- Ref.make(Map.empty[Role, Map[ShardId, Option[PodAddress]]])
-        podsRef        <- Ref.make(Set.empty[Pod])
-      } yield new Storage {
-        def getAssignments(role: Role): Task[Map[ShardId, Option[PodAddress]]]                       =
-          assignmentsRef.get.map(_.getOrElse(role, Map.empty))
-        def saveAssignments(role: Role, assignments: Map[ShardId, Option[PodAddress]]): Task[Unit]   =
-          assignmentsRef.update(_.updated(role, assignments))
-        def assignmentsStream(role: Role): ZStream[Any, Throwable, Map[ShardId, Option[PodAddress]]] = ZStream.never
-        def getPods: Task[Set[Pod]]                                                                  = podsRef.get
-        def savePods(pods: Set[Pod]): Task[Unit]                                                     = podsRef.set(pods)
-      }
-    }
+  private val storage: ULayer[Storage] =
+    ZLayer.succeed(new Storage {
+      def getAssignments(role: Role): Task[Map[ShardId, Option[PodAddress]]]                       = ZIO.succeed(Map.empty)
+      def saveAssignments(role: Role, assignments: Map[ShardId, Option[PodAddress]]): Task[Unit]   = ZIO.unit
+      def assignmentsStream(role: Role): ZStream[Any, Throwable, Map[ShardId, Option[PodAddress]]] = ZStream.never
+      def getPods: Task[Set[Pod]]                                                                  = ZIO.succeed(Set.empty)
+      def savePods(pods: Set[Pod]): Task[Unit]                                                     = ZIO.unit
+    })
 
   private val grpcConfig: ULayer[GrpcConfig] =
     ZLayer.succeed(GrpcConfig.default.copy(executor = Some(ForkJoinPool.commonPool())))
 
   val sharding: ZLayer[Config, Throwable, Sharding & GrpcConfig] =
     ZLayer.makeSome[Config, Sharding & GrpcConfig](
-      memory,
+      storage,
       grpcConfig,
-      shardManagerClient,
+      ZLayer.succeed(Config.default) >>> ShardManagerClient.local,
       GrpcPods.live,
       Sharding.live
     )
