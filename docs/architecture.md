@@ -9,7 +9,7 @@ Make sure to read the [Getting Started](getting-started.md) and [Terminology](ge
 - The **Shard Manager** is a single node in charge of maintaining the pods <-> shards assignments.
   Only one Shard Manager should be alive at any given time.
 - Pods **register** to the Shard Manager when they start and **unregister** when they stop.
-- Pods **read the shard assignments** from the Storage layer (including updates) and cache them locally.
+- Pods **get the shard assignments** from the Shard Manager when they start, then follow the changes in the Storage layer and cache the assignments locally.
 When the Shard Manager **assigns** or **unassigns** shards to/from pods, it notifies them directly.
 - When a pod **sends a message** to a given entity, 
 it checks which shard this entity belongs to and redirects the message to the pod in charge of that shard.
@@ -37,7 +37,7 @@ See [Configuration](config.md#sharding-configuration) for how to configure roles
 
 ### Pod Start (`Sharding#register`)
 
-1. Pod gets shard assignments from the Storage layer.
+1. Pod gets shard assignments from the Shard Manager, then follows their changes in the Storage layer.
 2. Pod exposes the sharding API (e.g. starts a gRPC server) so that it can be contacted by the Shard Manager and other pods.
 3. Pod calls the `register` endpoint of the Shard Manager. This will eventually trigger a rebalance, and some shards may be assigned to this pod.
 When that happens, the Shard Manager will call the `assign` API of this pod.

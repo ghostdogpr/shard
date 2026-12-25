@@ -158,11 +158,13 @@ account.duplex("account1")(DepositAll(), ZStream(1, 2, 3)).runCollect
 
 ## Topics
 
-A topic type works like an entity type, except that its messages are broadcast to all pods: each pod runs one instance per topic name.
+A topic type works like an entity type, except that its messages are broadcast to all pods of the same role that hold at least one shard: each of these pods runs one instance per topic name.
 It is registered with `Sharding.registerTopic`, which takes the same options as entities.
 To send messages, use a `Broadcaster`, which we get by calling `Sharding.broadcaster`:
-- `broadcastDiscard` sends a message to all pods without waiting for it to be processed.
-- `broadcast` sends a message to all pods and waits for their replies. It returns the result of each pod, as a `Map[PodAddress, Exit[E | ClusterError, A]]`.
+- `broadcastDiscard` sends a message to these pods without waiting for it to be processed.
+- `broadcast` sends a message to these pods and waits for their replies. It returns the result of each pod, as a `Map[PodAddress, Exit[E | ClusterError, A]]`.
+
+A pod that just registered receives topic messages once it has its first shard.
 
 ```scala
 object Notifications extends TopicType[NotificationMessage]("notifications")
