@@ -1,6 +1,6 @@
 val scala3 = "3.9.0"
 
-val zioVersion            = "2.1.28"
+val zioVersion            = "2.2.0"
 val proteusVersion        = "0.8.1"
 val grpcNettyVersion      = "1.86.0"
 val zioK8sVersion         = "3.2.1"
